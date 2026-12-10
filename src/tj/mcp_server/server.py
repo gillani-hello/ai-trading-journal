@@ -12,12 +12,15 @@ from typing import Annotated, Any, Literal
 from pydantic import Field
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from tj.config import get_settings
 from tj.db import init_db, session_scope
 from tj.ingest import watcher
 from tj.models import Trade
 from tj.services import calendar as cal
 from tj.services import coaching, journal, reports
+from tj.services.accounts import list_accounts as account_list
+from tj.services.accounts import resolve_account
 from tj.services.analytics import GROUPINGS, group_stats, summarize
 from tj.services.behavior import detect
 from tj.services.settings import get_all_settings, update_settings
@@ -40,6 +43,9 @@ How to help:
   annotate_trade (trade="last", or a symbol/date, or an id) to add setup, emotions, mistakes, notes, rating.
 - Use log_trade only for trades MT5 doesn't know about. If it warns about a likely duplicate, tell the user.
 - Use list_tags and reuse existing tag names so statistics group cleanly.
+- The user may trade several MT5 accounts (different brokers, servers or prop-firm challenges). The reading
+  tools combine all accounts unless you pass `account` (MT5 login or id from list_accounts). When the user
+  names an account, broker or server, scope every call to it and save the report with that account_id.
 - For analysis, call get_coaching_context (or the narrower tools), reason from the numbers, cite them,
   then save the result with save_ai_report so it appears in the web app's AI Coach page.
 - Be specific per instrument: what works, what leaks money, and concrete rules to fix it.
@@ -55,6 +61,10 @@ Period = Annotated[
 DateFrom = Annotated[date | None, Field(description="Start date (YYYY-MM-DD), inclusive")]
 DateTo = Annotated[date | None, Field(description="End date (YYYY-MM-DD), inclusive")]
 Symbol = Annotated[str | None, Field(description="Instrument, e.g. EURUSD or XAUUSD (broker suffixes are ignored)")]
+AccountRef = Annotated[
+    int | str | None,
+    Field(description="Only this account: its MT5 login number or journal id from list_accounts. Omit for all accounts combined."),
+]
 
 
 @asynccontextmanager
@@ -102,10 +112,19 @@ def _period(f: TradeFilter) -> dict[str, str | None]:
     return {"from": f.date_from.isoformat() if f.date_from else None, "to": f.date_to.isoformat() if f.date_to else None}
 
 
-def _filter(period, date_from, date_to, symbol, session) -> TradeFilter:
+def _account_id(session, account) -> int | None:
+    """Journal id of the account the caller named; an unknown one is an error Claude sees, with the known ids."""
+    try:
+        a = resolve_account(session, account)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    return a.id if a else None
+
+
+def _filter(period, date_from, date_to, symbol, session, account=None) -> TradeFilter:
     today = datetime.now(get_tz(session)).date()
     start, end = coaching.resolve_period(period, date_from, date_to, today)
-    return TradeFilter(date_from=start, date_to=end, instrument=symbol)
+    return TradeFilter(date_from=start, date_to=end, instrument=symbol, account_id=_account_id(session, account))
 
 
 def _merge(existing: list[str], new: list[str] | None, replace: bool) -> list[str] | None:
@@ -254,13 +273,14 @@ def find_trades(
     emotion: str | None = None,
     mistake: str | None = None,
     source: Literal["mt5", "manual"] | None = None,
+    account: AccountRef = None,
     sort: Annotated[str, Field(description="time, net_pnl, r_multiple, volume, holding; prefix - for descending")] = "-time",
     limit: Annotated[int, Field(ge=1, le=200)] = 20,
 ) -> dict[str, Any]:
     """Search trades. Returns a compact list plus the total count."""
     watcher.maybe_sync()
     with session_scope() as s:
-        f = _filter(period, date_from, date_to, symbol, s)
+        f = _filter(period, date_from, date_to, symbol, s, account)
         f.direction, f.outcome, f.setup, f.emotion, f.mistake, f.source = direction, outcome, setup, emotion, mistake, source
         f.status = None if status == "all" else status
         trades, total = query_trades(s, f, sort=sort, limit=limit)
@@ -291,11 +311,12 @@ def get_performance(
     group_by: Annotated[
         list[str] | None, Field(description=f"Any of: {', '.join(GROUPINGS)}")
     ] = None,
+    account: AccountRef = None,
 ) -> dict[str, Any]:
     """Win rate, P&L, profit factor, expectancy, R, drawdown, streaks — optionally broken down by dimension."""
     watcher.maybe_sync()
     with session_scope() as s:
-        f = _filter(period, date_from, date_to, symbol, s)
+        f = _filter(period, date_from, date_to, symbol, s, account)
         rows = load_rows(s, f)
         tz = get_tz(s)
         out: dict[str, Any] = {
@@ -309,22 +330,27 @@ def get_performance(
 
 
 @mcp.tool()
-def get_instrument_breakdown(period: Period = "month", date_from: DateFrom = None, date_to: DateTo = None) -> dict[str, Any]:
+def get_instrument_breakdown(
+    period: Period = "month", date_from: DateFrom = None, date_to: DateTo = None, account: AccountRef = None
+) -> dict[str, Any]:
     """Per-instrument stats, verdict (edge/leaking/breakeven/unproven), best/worst sessions, insights and red flags."""
     watcher.maybe_sync()
     with session_scope() as s:
-        f = _filter(period, date_from, date_to, None, s)
+        f = _filter(period, date_from, date_to, None, s, account)
         return {"period": _period(f), "instruments": coaching.instrument_breakdown(s, f)}
 
 
 @mcp.tool()
-def get_calendar(month: Annotated[str | None, Field(description="YYYY-MM, defaults to the current month")] = None) -> dict[str, Any]:
+def get_calendar(
+    month: Annotated[str | None, Field(description="YYYY-MM, defaults to the current month")] = None,
+    account: AccountRef = None,
+) -> dict[str, Any]:
     """Daily P&L for a month (trading days only), weekly totals and the month summary."""
     watcher.maybe_sync()
     with session_scope() as s:
         today = datetime.now(get_tz(s)).date()
         year, mon = (int(x) for x in month.split("-")) if month else (today.year, today.month)
-        c = cal.month_calendar(s, year, mon)
+        c = cal.month_calendar(s, year, mon, _account_id(s, account))
         return {
             "month": f"{year}-{mon:02d}",
             "summary": c["summary"],
@@ -341,23 +367,46 @@ def get_calendar(month: Annotated[str | None, Field(description="YYYY-MM, defaul
 
 
 @mcp.tool()
-def get_behavior_report(period: Period = "month", date_from: DateFrom = None, date_to: DateTo = None, symbol: Symbol = None) -> dict[str, Any]:
+def get_behavior_report(
+    period: Period = "month",
+    date_from: DateFrom = None,
+    date_to: DateTo = None,
+    symbol: Symbol = None,
+    account: AccountRef = None,
+) -> dict[str, Any]:
     """Behavioural red flags (revenge trading, overtrading, no/widened stops, early exits, sizing up after losses...) with cost."""
     watcher.maybe_sync()
     with session_scope() as s:
-        f = _filter(period, date_from, date_to, symbol, s)
+        f = _filter(period, date_from, date_to, symbol, s, account)
         rows = load_rows(s, f)
         return {"trades_analysed": len(rows), "flags": [x.as_dict(max_ids=20) for x in detect(rows, get_all_settings(s), get_tz(s))]}
 
 
 @mcp.tool()
-def get_coaching_context(period: Period = "week", date_from: DateFrom = None, date_to: DateTo = None, symbol: Symbol = None) -> dict[str, Any]:
+def get_coaching_context(
+    period: Period = "week",
+    date_from: DateFrom = None,
+    date_to: DateTo = None,
+    symbol: Symbol = None,
+    account: AccountRef = None,
+) -> dict[str, Any]:
     """Everything needed for a coaching review in one call: stats vs previous period, per-instrument verdicts and
     insights, breakdowns, behaviour flags, best/worst trades, journal notes, day notes, the user's trading rules
-    and the previous report's action plan."""
+    and the previous report's action plan. With `account`, all of it comes from that one account."""
     watcher.maybe_sync()
     with session_scope() as s:
-        return coaching.coaching_context(s, period=period, date_from=date_from, date_to=date_to, symbol=symbol)
+        return coaching.coaching_context(
+            s, period=period, date_from=date_from, date_to=date_to, symbol=symbol, account_id=_account_id(s, account)
+        )
+
+
+@mcp.tool()
+def list_accounts() -> dict[str, Any]:
+    """The user's accounts (MT5 login, broker, server, balance, trade count) and the all-accounts total.
+    Pass an account's login or id as `account` to the reading tools to look at it on its own."""
+    watcher.maybe_sync()
+    with session_scope() as s:
+        return account_list(s)
 
 
 # Writing analysis back --------------------------------------------------------
@@ -368,7 +417,10 @@ def save_ai_report(report: reports.AIReportIn) -> dict[str, Any]:
     """Save a coaching review so it shows in the web app (AI Coach page and each instrument's page).
     Every claim should be backed by numbers from the journal."""
     with session_scope() as s:
-        row = reports.save_report(s, report)
+        try:
+            row = reports.save_report(s, report)
+        except ValueError as exc:
+            return {"error": str(exc)}
         return {"id": row.id, "view": _app_url(f"/coach/{row.id}")}
 
 
@@ -401,34 +453,47 @@ Run a {label} trading review{scope}.
      and 1-3 concrete if/then rules. Quote the numbers (win rate, net, R, sessions, flags).
    - Psychology: patterns in the behaviour flags, emotions/mistakes tags and notes.
    - Compare behaviour against the user's trading rules.
-3. Save it with save_ai_report (kind="{kind}"{symbol_arg}), with a 3-5 item action plan for next period.
+3. Save it with save_ai_report (kind="{kind}"{symbol_arg}{account_arg}), with a 3-5 item action plan for next period.
 4. Then give me a short conversational summary and the link to the saved report.
 If there are few trades, say so and keep conclusions tentative. Coach process and discipline; do not recommend specific trades.
 """
 
 
-@mcp.prompt()
-def weekly_review() -> str:
-    """Review the last 7 days and save a coaching report."""
-    return _REVIEW.format(label="weekly", scope="", args='period="week"', kind="weekly", symbol_arg="")
-
-
-@mcp.prompt()
-def monthly_review() -> str:
-    """Review the last 30 days and save a coaching report."""
-    return _REVIEW.format(label="monthly", scope="", args='period="month"', kind="monthly", symbol_arg="")
-
-
-@mcp.prompt()
-def instrument_review(symbol: str) -> str:
-    """Deep-dive one instrument over the last quarter."""
+def _review(label: str, kind: str, period: str, symbol: str | None = None, account: str | None = None) -> str:
+    account = (account or "").strip() or None
+    scope, args = [], [f'period="{period}"']
+    if symbol:
+        scope.append(f"focused only on {symbol}")
+        args.append(f'symbol="{symbol}"')
+    if account:
+        scope.append(f"for account {account} only")
+        args.append(f'account="{account}"')
     return _REVIEW.format(
-        label=f"{symbol} instrument",
-        scope=f" focused only on {symbol}",
-        args=f'period="quarter", symbol="{symbol}"',
-        kind="instrument",
-        symbol_arg=f', symbol="{symbol}"',
+        label=label,
+        scope=" " + ", ".join(scope) if scope else "",
+        args=", ".join(args),
+        kind=kind,
+        symbol_arg=f', symbol="{symbol}"' if symbol else "",
+        account_arg=", account_id=<the id from the context's `account`>" if account else "",
     )
+
+
+@mcp.prompt()
+def weekly_review(account: str | None = None) -> str:
+    """Review the last 7 days and save a coaching report. Optionally pass an MT5 login to review one account."""
+    return _review("weekly", "weekly", "week", account=account)
+
+
+@mcp.prompt()
+def monthly_review(account: str | None = None) -> str:
+    """Review the last 30 days and save a coaching report. Optionally pass an MT5 login to review one account."""
+    return _review("monthly", "monthly", "month", account=account)
+
+
+@mcp.prompt()
+def instrument_review(symbol: str, account: str | None = None) -> str:
+    """Deep-dive one instrument over the last quarter. Optionally pass an MT5 login to review one account."""
+    return _review(f"{symbol} instrument", "instrument", "quarter", symbol=symbol, account=account)
 
 
 @mcp.prompt()

@@ -1,6 +1,7 @@
 import clsx from 'clsx'
 import { ArrowDown, ArrowUp, Image, PenLine } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
+import { accountLabel, brokerName, useAccount } from '../lib/account'
 import { dt, duration, price, rMult } from '../lib/format'
 import type { Trade } from '../lib/types'
 import { Badge, Pnl, SideBadge } from './ui'
@@ -16,7 +17,10 @@ const SORTABLE: Record<string, string> = {
 
 export function TradeTable({ trades, sort, onSort, showInstrument = true }: { trades: Trade[]; sort?: string; onSort?: (s: string) => void; showInstrument?: boolean }) {
   const navigate = useNavigate()
-  const cols = ['Closed', ...(showInstrument ? ['Instrument'] : []), 'Side', 'Size', 'Entry → Exit', 'SL', 'R', 'Net', 'Held', 'Setup', 'Tags']
+  const { accountId, accounts } = useAccount()
+  // Viewing several accounts together: say which one each trade is from.
+  const byId = accountId === null && accounts.length > 1 ? new Map(accounts.map((a) => [a.id, a])) : null
+  const cols = ['Closed', ...(showInstrument ? ['Instrument'] : []), ...(byId ? ['Account'] : []), 'Side', 'Size', 'Entry → Exit', 'SL', 'R', 'Net', 'Held', 'Setup', 'Tags']
   const active = sort?.replace('-', '')
   return (
     <div className="overflow-x-auto rounded-2xl border border-border bg-gradient-to-b from-surface-2/60 to-surface shadow-[inset_0_1px_0_0_rgb(255_255_255/0.04)]">
@@ -48,6 +52,7 @@ export function TradeTable({ trades, sort, onSort, showInstrument = true }: { tr
           {trades.map((t) => {
             const net = t.status === 'open' ? t.floating_pnl : t.net_pnl
             const tags = [...t.journal.emotions, ...t.journal.mistakes]
+            const acct = byId?.get(t.account_id)
             return (
               <tr
                 key={t.id}
@@ -66,6 +71,11 @@ export function TradeTable({ trades, sort, onSort, showInstrument = true }: { tr
                     {t.source === 'manual' && (
                       <PenLine size={12} className="ml-1.5 inline text-muted" aria-label="Logged manually" />
                     )}
+                  </td>
+                )}
+                {byId && (
+                  <td className="max-w-36 truncate px-3 py-2 text-xs text-ink-2" title={acct && accountLabel(acct)}>
+                    {acct ? brokerName(acct) : '—'}
                   </td>
                 )}
                 <td className="px-3 py-2">

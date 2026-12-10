@@ -56,6 +56,13 @@ Balance, equity, open P&L, today's result and all-time return, reconciled agains
 
 </details>
 
+### 🗂️ Several MT5 accounts: overall or one at a time
+Trade a live account, a demo and a couple of prop-firm challenges? The **account switcher** at the top of the sidebar shows **All accounts** combined, or any single account with its broker, login, server, type (real, demo or contest) and balance. Whatever you pick applies to **every page**: dashboard, balance curve, calendar, trades, instruments, instrument detail and the AI Coach. The sidebar balance follows it too: the selected account's balance, or the total of all accounts.
+
+- **All accounts** adds balances, deposits and P&L together (accounts in your main currency) and shows an **Account** column in the trade list.
+- **One account** shows only its trades, its balance and return, and only the AI reviews written for it.
+- Your choice is remembered between visits. Manually logged trades appear as their own *Manual journal* account.
+
 ### 📅 P&L calendar and daily journal
 Every day is shaded by its result, with the trade count and win rate, plus weekly totals. Click a day to see its trades and write your **pre-session plan, post-session review and mood**.
 
@@ -106,6 +113,7 @@ Weekly, monthly, per-instrument and per-trade reviews: strengths, weaknesses, ps
 </details>
 
 ### More
+- **Several accounts, one journal:** every MT5 login the EA has seen stays in the journal, even after you switch accounts or a challenge ends.
 - **Dictate trades** from other brokers ("short NAS100 at 20150, out at 20080, +$700") and Claude logs them, with duplicate detection against MT5.
 - **Starts automatically at login** (macOS) and syncs in the background.
 - **Demo mode** with 200+ realistic trades, so you can try everything before connecting a live account.
@@ -125,7 +133,7 @@ flowchart LR
 
 1. **The EA** runs on any MT5 chart. It never places, changes or closes trades. It writes your account, deals, symbols, open positions and price excursions to MT5's shared `Common/Files/TradeJournal/` folder.
 2. **The journal** watches that folder, rebuilds trades from deals, and computes the statistics, behaviour flags and insights.
-3. **The web app** shows it all. **The MCP server** gives Claude 16 tools to read the journal, add notes, log trades and save reviews.
+3. **The web app** shows it all. **The MCP server** gives Claude 17 tools to read the journal, add notes, log trades and save reviews.
 
 ## Quick start
 
@@ -160,6 +168,8 @@ This copies `mt5/TradeJournalSync.mq5` into your terminal's `MQL5/Experts/TradeJ
 
 1. Open **Navigator › Expert Advisors › TradeJournal**, find **TradeJournalSync**, and drag it onto **any one chart**. Click **OK**.
 2. Leave that chart open. Your full history is imported straight away, and new trades arrive within seconds.
+
+**More than one account?** Attach the EA in each MT5 terminal you run, or just log into each account once while the EA is on a chart. Every login writes its own files, so all of them appear in the journal's account switcher.
 
 The EA contains no trading code, so *Algo Trading* can stay off. If your terminal won't start EAs at all, tick *Allow Algo Trading* in its properties. If `install-ea` can't find or compile it, do it by hand: in MT5 choose **File › Open Data Folder**, put the `.mq5` file into `MQL5/Experts/`, open it in MetaEditor and press **F7**.
 
@@ -204,6 +214,7 @@ Then quit Claude Desktop completely (⌘Q / Exit) and reopen it. Ask *"How many 
 | *"What's my worst habit and what is it costing me?"* | Reads the behaviour flags with their cost (`get_behavior_report`) |
 | *"Today's review: stopped after two losses like my plan says. Mood calm."* | Saves the day's note on the calendar (`write_day_note`) |
 | *"Save my trading rules: max 1% risk, stop on every order, no gold in Asia."* | Stores your rules; every review then checks you against them |
+| *"How is my prop-firm account doing this month?"* | Scopes the stats to that one MT5 account (`list_accounts`, then `account=` on any reading tool) |
 
 Speak instead of typing with Claude Desktop's voice input or your OS dictation.
 
@@ -218,11 +229,13 @@ In Claude Desktop click **+ › trading-journal** and pick a prompt. In Claude C
 | `trade_review` | A critique of one trade (entry, stop, exit, size), attached to the trade |
 | `log_trades` | A guided session for dictating several trades |
 
+**Reviewing one account:** `weekly_review`, `monthly_review` and `instrument_review` take an optional account, e.g. `/mcp__trading-journal__weekly_review 5012345` (your MT5 login). Or ask *"Do my weekly review for my prop-firm account."* Claude scopes every number to that account and saves the review to it, so it shows on the AI Coach page when you pick that account. The AI Coach page shows the exact prompt for the account you have selected.
+
 Reviews are saved to the **AI Coach** page, and each instrument's section also appears on that instrument's page. Claude works from numbers the journal computes deterministically (win rate, R, sessions, flags, your notes), so its advice is grounded in your own data.
 
-<details><summary>All 16 MCP tools</summary>
+<details><summary>All 17 MCP tools</summary>
 
-`log_trade` · `annotate_trade` · `find_trades` · `get_trade` · `get_performance` · `get_instrument_breakdown` · `get_calendar` · `get_behavior_report` · `get_coaching_context` · `save_ai_report` · `save_trade_feedback` · `write_day_note` · `list_tags` · `set_trading_rules` · `sync_mt5` · `delete_trade`
+`log_trade` · `annotate_trade` · `find_trades` · `get_trade` · `get_performance` · `get_instrument_breakdown` · `get_calendar` · `get_behavior_report` · `get_coaching_context` · `save_ai_report` · `save_trade_feedback` · `write_day_note` · `list_tags` · `set_trading_rules` · `sync_mt5` · `delete_trade` · `list_accounts`
 
 </details>
 
@@ -260,6 +273,11 @@ Yes. It's MIT-licensed open source, with no subscription, trial or paywall. The 
 <details><summary><b>Does it work with any MT5 broker or prop-firm account?</b></summary>
 
 Yes. The EA reads the terminal's own account history, so it works with any broker or prop-firm account you can open in MetaTrader 5, on demo, live or challenge accounts. Hedging and netting accounts are both supported.
+</details>
+
+<details><summary><b>Can I track several MT5 accounts or prop-firm challenges?</b></summary>
+
+Yes. Run the EA in each account (or log into each once with the EA running). The web app then lets you view all accounts combined or one account at a time, on every page, and Claude can review a single account.
 </details>
 
 <details><summary><b>Does the Expert Advisor place or modify trades?</b></summary>

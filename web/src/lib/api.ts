@@ -1,4 +1,5 @@
 import type {
+  AccountList,
   CalendarMonth,
   Dashboard,
   DayDetail,
@@ -57,6 +58,7 @@ const get = <T,>(path: string, params?: Params) => request<T>('GET', path, undef
 
 export const api = {
   status: () => get<Status>('/status'),
+  accounts: () => get<AccountList>('/accounts'),
   sync: (force = false) => request<SyncResult>('POST', '/sync', undefined, { force }),
   dashboard: (p: Params) => get<Dashboard>('/dashboard', p),
   trades: (p: Params) => get<{ total: number; items: Trade[] }>('/trades', p),
@@ -72,14 +74,14 @@ export const api = {
     return request<{ id: number; url: string }>('POST', `/trades/${id}/screenshots`, fd)
   },
   deleteScreenshot: (id: number) => request<{ deleted: number }>('DELETE', `/screenshots/${id}`),
-  calendar: (month: string) => get<CalendarMonth>('/calendar', { month }),
-  day: (date: string) => get<DayDetail>(`/day/${date}`),
+  calendar: (month: string, p?: Params) => get<CalendarMonth>('/calendar', { month, ...p }),
+  day: (date: string, p?: Params) => get<DayDetail>(`/day/${date}`, p),
   putDayNote: (date: string, body: Partial<DayNote>) => request<DayNote>('PUT', `/day-notes/${date}`, body),
   instruments: (p: Params) => get<InstrumentCard[]>('/instruments', p),
   instrument: (symbol: string, p: Params) => get<InstrumentDetail>(`/instruments/${encodeURIComponent(symbol)}`, p),
   insights: (p: Params) => get<Insight[]>('/insights', p),
   behavior: (p: Params) => get<Flag[]>('/behavior', p),
-  reports: (symbol?: string) => get<ReportListItem[]>('/ai-reports', { symbol }),
+  reports: (p?: Params) => get<ReportListItem[]>('/ai-reports', p),
   report: (id: number) => get<Report>(`/ai-reports/${id}`),
   deleteReport: (id: number) => request<{ deleted: number }>('DELETE', `/ai-reports/${id}`),
   settings: () => get<Settings>('/settings'),

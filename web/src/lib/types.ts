@@ -174,8 +174,37 @@ export interface AccountMoney {
 }
 
 export interface AccountOverview {
-  accounts: (AccountMoney & { id: number; name: string; broker: string | null; login: string | null; currency: string; trade_mode: string | null })[]
+  accounts: (AccountMoney & {
+    id: number
+    name: string
+    broker: string | null
+    login: string | null
+    server: string | null
+    currency: string
+    trade_mode: string | null
+  })[]
   total: (AccountMoney & { currency: string; accounts: number }) | null
+}
+
+/** An account the journal can be filtered by (GET /api/accounts). */
+export interface AccountInfo {
+  id: number
+  source: 'mt5' | 'manual'
+  name: string
+  broker: string | null
+  login: string | null
+  server: string | null
+  currency: string
+  trade_mode: string | null
+  trades: number
+  balance: number | null
+  equity: number | null
+  ea_seen_at: string | null
+}
+
+export interface AccountList {
+  accounts: AccountInfo[]
+  total: AccountOverview['total']
 }
 
 export interface BalancePoint {
@@ -278,6 +307,7 @@ export interface ReportListItem {
   id: number
   created_at: string
   kind: string
+  account_id: number | null
   symbol: string | null
   period_start: string | null
   period_end: string | null

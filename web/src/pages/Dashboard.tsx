@@ -24,7 +24,7 @@ import { BalanceChart, BreakdownBars, DailyBars, EquityChart, Sparkline, WinRing
 import { Card, Delta, Empty, ErrorBox, InsightRow, PageHeader, PeriodPicker, Pnl, SeverityBadge, Skeleton, Stat } from '../components/ui'
 import { api } from '../lib/api'
 import { ago, currency, dt, minutes, money, pct, pnlClass, ratio, rMult } from '../lib/format'
-import { usePeriod } from '../lib/period'
+import { useAccount, useFilters } from '../lib/account'
 import type { Dashboard } from '../lib/types'
 
 const signedRatio = (d: number) => `${d > 0 ? '+' : '−'}${Math.abs(d).toFixed(2)}`
@@ -47,18 +47,24 @@ function DashboardSkeleton() {
 }
 
 function AccountHero({ data, className }: { data: Dashboard; className?: string }) {
+  const { selected } = useAccount()
   const total = data.account.total
   if (!total) {
     return (
       <Card title="Account balance" icon={Landmark} className={className}>
-        <p className="text-sm text-muted">
-          Your balance appears here once the TradeJournalSync EA reports from MT5. <Link to="/settings" className="text-accent hover:underline">Set it up</Link>
-        </p>
+        {selected?.source === 'manual' ? (
+          <p className="text-sm text-muted">Trades you log by hand have no MT5 balance. Their statistics are below.</p>
+        ) : (
+          <p className="text-sm text-muted">
+            Your balance appears here once the TradeJournalSync EA reports from MT5. <Link to="/settings" className="text-accent hover:underline">Set it up</Link>
+          </p>
+        )}
       </Card>
     )
   }
   const ccy = total.currency
-  const main = data.account.accounts.find((a) => a.currency === ccy)
+  // One account: name it. Several: they are added together.
+  const main = total.accounts === 1 ? data.account.accounts.find((a) => a.currency === ccy) : undefined
   const metrics = [
     { label: 'Equity', value: currency(total.equity, ccy), tone: undefined },
     { label: 'Open P&L', value: money(total.floating), tone: pnlClass(total.floating) },
@@ -86,7 +92,7 @@ function AccountHero({ data, className }: { data: Dashboard; className?: string 
           <div>
             <div className="text-sm font-medium text-ink-2">Account balance</div>
             <div className="text-xs text-muted">
-              {main ? `${main.broker ?? 'MT5'} · ${main.login}` : `${total.accounts} accounts`}
+              {main ? `${main.broker ?? 'MT5'} · ${main.login}${main.server ? ` · ${main.server}` : ''}` : `${total.accounts} MT5 accounts combined`}
               {main?.trade_mode && ` · ${main.trade_mode}`}
             </div>
           </div>
@@ -180,7 +186,7 @@ function WinLossCard({ data }: { data: Dashboard }) {
 }
 
 export function DashboardPage() {
-  const { params, label } = usePeriod()
+  const { params, label } = useFilters()
   const [view, setView] = useState<'balance' | 'pnl'>('balance')
   const { data, isLoading, error, isFetching } = useQuery({
     queryKey: ['dashboard', params],

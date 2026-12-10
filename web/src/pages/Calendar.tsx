@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, NotebookPen } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Card, Drawer, ErrorBox, Field, inputCls, PageHeader, Pnl, SideBadge, Spinner, Stat } from '../components/ui'
+import { useAccount } from '../lib/account'
 import { api } from '../lib/api'
 import { dt, money, pct, rMult } from '../lib/format'
 import type { CalendarDay, DayNote } from '../lib/types'
@@ -21,12 +22,13 @@ function cellStyle(day: CalendarDay, max: number) {
 export function CalendarPage() {
   const [month, setMonth] = useState(() => format(new Date(), 'yyyy-MM'))
   const [selected, setSelected] = useState<string | null>(null)
-  const { data, isLoading, error } = useQuery({ queryKey: ['calendar', month], queryFn: () => api.calendar(month) })
+  const { params: account, label: accountName } = useAccount()
+  const { data, isLoading, error } = useQuery({ queryKey: ['calendar', month, account], queryFn: () => api.calendar(month, account) })
   const shift = (n: number) => setMonth(format(addMonths(parseISO(`${month}-01`), n), 'yyyy-MM'))
 
   return (
     <>
-      <PageHeader title="Calendar" sub={data ? `Days by close time · ${data.timezone}` : undefined}>
+      <PageHeader title="Calendar" sub={data ? `Days by close time · ${data.timezone}${accountName ? ` · ${accountName}` : ''}` : accountName}>
         <div className="flex items-center gap-1">
           <Button variant="ghost" aria-label="Previous month" onClick={() => shift(-1)}>
             <ChevronLeft size={16} />
@@ -113,7 +115,8 @@ export function CalendarPage() {
 
 function DayPanel({ date }: { date: string }) {
   const qc = useQueryClient()
-  const { data, isLoading } = useQuery({ queryKey: ['day', date], queryFn: () => api.day(date) })
+  const { params: account } = useAccount()
+  const { data, isLoading } = useQuery({ queryKey: ['day', date, account], queryFn: () => api.day(date, account) })
   const [note, setNote] = useState<Partial<DayNote>>({})
   useEffect(() => {
     if (data) setNote(data.note)

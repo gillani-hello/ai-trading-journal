@@ -66,8 +66,10 @@ def instrument(session: DB, f: Filter, symbol: str) -> dict[str, Any]:
 
 
 @router.get("/ai-reports")
-def list_ai_reports(session: DB, symbol: str | None = None) -> list[dict[str, Any]]:
-    return [reports.report_dict(r, full=False) for r in reports.list_reports(session, symbol=symbol)]
+def list_ai_reports(session: DB, symbol: str | None = None, account_id: int | None = None) -> list[dict[str, Any]]:
+    return [
+        reports.report_dict(r, full=False) for r in reports.list_reports(session, symbol=symbol, account_id=account_id)
+    ]
 
 
 @router.get("/ai-reports/{report_id}")

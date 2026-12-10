@@ -138,8 +138,9 @@ def delete_screenshot(session: DB, shot_id: int) -> dict[str, Any]:
 
 
 @router.get("/day/{day}")
-def day_detail(session: DB, day: date) -> dict[str, Any]:
-    trades, _ = query_trades(session, TradeFilter(date_from=day, date_to=day, status=None), sort="time")
+def day_detail(session: DB, day: date, account_id: int | None = None) -> dict[str, Any]:
+    f = TradeFilter(date_from=day, date_to=day, status=None, account_id=account_id)
+    trades, _ = query_trades(session, f, sort="time")
     tz = get_tz(session)
     return {
         "date": day.isoformat(),

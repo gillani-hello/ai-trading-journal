@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { Empty, ErrorBox, InsightRow, PageHeader, PeriodPicker, Pnl, Spinner, VerdictBadge } from '../components/ui'
 import { api } from '../lib/api'
 import { compactMoney, pct, ratio, rMult } from '../lib/format'
-import { usePeriod } from '../lib/period'
+import { useFilters } from '../lib/account'
 import type { Group } from '../lib/types'
 
 function SessionStrip({ sessions }: { sessions: Group[] }) {
@@ -29,7 +29,7 @@ function SessionStrip({ sessions }: { sessions: Group[] }) {
 }
 
 export function InstrumentsPage() {
-  const { params, label } = usePeriod()
+  const { params, label } = useFilters()
   const { data, isLoading, error } = useQuery({ queryKey: ['instruments', params], queryFn: () => api.instruments(params) })
   return (
     <>

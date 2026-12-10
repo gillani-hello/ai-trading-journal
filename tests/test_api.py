@@ -114,3 +114,51 @@ def test_settings_status_and_config(client):
     assert status["mt5_folder_exists"] and status["accounts"]
     assert "claude mcp add" in client.get("/api/mcp-config").json()["claude_code"]
     assert client.post("/api/sync").json()["status"] == "ok"
+
+
+def test_every_view_can_be_scoped_to_one_account(client, journal):
+    from tests.helpers import balance, deal, server_seconds, write_export
+    from tj.services.reports import AIReportIn, save_report
+
+    # A second MT5 account (another broker/server) with one EURUSD win on 3 Nov 2026.
+    t = server_seconds(2026, 11, 3, 9)
+    write_export(journal, [
+        balance(900, t - 86400, 5000),
+        deal(901, 901, t, "buy", "in", 1, 1.1000, sl=1.0950),
+        deal(902, 901, t + 3600, "sell", "out", 1, 1.1025, profit=250, reason="DEAL_REASON_TP"),
+    ], login=7777)
+    with session_scope() as s:
+        sync_mt5(s)
+
+    listed = client.get("/api/accounts").json()
+    mt5 = [a for a in listed["accounts"] if a["source"] == "mt5"]
+    assert len(mt5) == 2 and listed["total"]["accounts"] == 2
+    other = next(a for a in mt5 if a["login"] == "7777")
+    demo = next(a for a in mt5 if a["login"] != "7777")
+    assert other["trades"] == 1 and other["balance"] == 10_000  # MT5's reported balance
+    assert listed["total"]["balance"] == pytest.approx(demo["balance"] + other["balance"])
+
+    both = client.get("/api/dashboard", params={"period": "all"}).json()
+    one = client.get("/api/dashboard", params={"period": "all", "account_id": other["id"]}).json()
+    only_demo = client.get("/api/dashboard", params={"period": "all", "account_id": demo["id"]}).json()
+    assert one["summary"]["trades"] == 1 and both["summary"]["trades"] == only_demo["summary"]["trades"] + 1
+    assert one["account"]["total"]["accounts"] == 1 and one["account"]["total"]["deposits"] == 5000
+    assert one["balance"][-1]["balance"] == pytest.approx(5250)  # the curve is that account's deals only
+    assert one["open_trades"] == 0 and one["latest_report"] is None
+
+    assert client.get("/api/trades", params={"account_id": other["id"]}).json()["total"] == 1
+    assert [i["instrument"] for i in client.get("/api/instruments", params={"period": "all", "account_id": other["id"]}).json()] == ["EURUSD"]
+    cal = client.get("/api/calendar", params={"month": "2026-11", "account_id": other["id"]}).json()
+    assert cal["summary"]["trades"] == 1 and cal["summary"]["net_pnl"] == 250
+    day = client.get("/api/day/2026-11-03", params={"account_id": other["id"]}).json()
+    assert [t["account_id"] for t in day["trades"]] == [other["id"]]
+
+    with session_scope() as s:
+        rid = save_report(s, AIReportIn(kind="weekly", title="Second account", summary="One win.", account_id=other["id"])).id
+        with pytest.raises(ValueError):
+            save_report(s, AIReportIn(kind="weekly", title="x", summary="x", account_id=9999))
+    scoped = client.get("/api/ai-reports", params={"account_id": other["id"]}).json()
+    assert [r["id"] for r in scoped] == [rid] and scoped[0]["account_id"] == other["id"]
+    assert rid in [r["id"] for r in client.get("/api/ai-reports").json()]  # overall view lists every review
+    assert client.get("/api/dashboard", params={"account_id": other["id"]}).json()["latest_report"]["id"] == rid
+    assert client.get("/api/ai-reports", params={"account_id": demo["id"]}).json() == []

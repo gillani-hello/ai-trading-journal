@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tj.ingest.instruments import canonical_symbol
-from tj.models import AIReport
+from tj.models import Account, AIReport
 
 Verdict = Literal["edge", "leaking", "breakeven", "unproven"]
 
@@ -30,6 +30,11 @@ class AIReportIn(BaseModel):
     period_start: date | None = None
     period_end: date | None = None
     symbol: str | None = Field(None, description="Set for instrument reviews")
+    account_id: int | None = Field(
+        None,
+        description="Journal account id (the `id` from list_accounts or get_coaching_context's `account`) when the "
+        "review covers one account; leave empty when it covers all accounts together",
+    )
     strengths: list[str] = Field(default_factory=list)
     weaknesses: list[str] = Field(default_factory=list)
     psychology: list[str] = Field(default_factory=list, description="Behavioural/emotional patterns seen in flags and journal notes")
@@ -40,11 +45,14 @@ class AIReportIn(BaseModel):
 
 
 def save_report(session: Session, report: AIReportIn) -> AIReport:
+    if report.account_id is not None and session.get(Account, report.account_id) is None:
+        raise ValueError(f"No account with id {report.account_id}; call list_accounts for the ids")
     content = report.model_dump(mode="json")
     for section in content["instruments"]:
         section["symbol"] = canonical_symbol(section["symbol"])
     row = AIReport(
         kind=report.kind,
+        account_id=report.account_id,
         symbol=canonical_symbol(report.symbol) if report.symbol else None,
         period_start=report.period_start,
         period_end=report.period_end,
@@ -62,6 +70,7 @@ def report_dict(r: AIReport, full: bool = True) -> dict[str, Any]:
         "id": r.id,
         "created_at": r.created_at.isoformat(),
         "kind": r.kind,
+        "account_id": r.account_id,
         "symbol": r.symbol,
         "period_start": r.period_start.isoformat() if r.period_start else None,
         "period_end": r.period_end.isoformat() if r.period_end else None,
@@ -77,8 +86,13 @@ def report_dict(r: AIReport, full: bool = True) -> dict[str, Any]:
     return d
 
 
-def list_reports(session: Session, limit: int = 50, symbol: str | None = None) -> list[AIReport]:
+def list_reports(
+    session: Session, limit: int = 50, symbol: str | None = None, account_id: int | None = None
+) -> list[AIReport]:
+    """Newest first. With `account_id`, only reviews of that one account."""
     stmt = select(AIReport).order_by(AIReport.created_at.desc()).limit(limit)
+    if account_id is not None:
+        stmt = stmt.where(AIReport.account_id == account_id)
     rows = list(session.scalars(stmt))
     if symbol:
         sym = canonical_symbol(symbol)
@@ -86,9 +100,9 @@ def list_reports(session: Session, limit: int = 50, symbol: str | None = None) -
     return rows
 
 
-def latest_instrument_section(session: Session, symbol: str) -> dict[str, Any] | None:
+def latest_instrument_section(session: Session, symbol: str, account_id: int | None = None) -> dict[str, Any] | None:
     sym = canonical_symbol(symbol)
-    for r in list_reports(session, limit=100):
+    for r in list_reports(session, limit=100, account_id=account_id):
         for s in r.content.get("instruments", []):
             if s["symbol"] == sym:
                 return {**s, "report_id": r.id, "report_title": r.title, "created_at": r.created_at.isoformat()}
