@@ -16,8 +16,11 @@ from tj.models import Account, CashFlow, Deal, Trade
 DEPOSIT_TYPES = ("balance",)
 
 
-def _mt5_accounts(session: Session) -> list[Account]:
-    return list(session.scalars(select(Account).where(Account.source == "mt5").order_by(Account.id)))
+def _mt5_accounts(session: Session, account_id: int | None = None) -> list[Account]:
+    stmt = select(Account).where(Account.source == "mt5").order_by(Account.id)
+    if account_id is not None:
+        stmt = stmt.where(Account.id == account_id)
+    return list(session.scalars(stmt))
 
 
 def _primary_currency(accounts: list[Account]) -> str | None:
@@ -26,10 +29,14 @@ def _primary_currency(accounts: list[Account]) -> str | None:
     return Counter(a.currency for a in accounts).most_common(1)[0][0]
 
 
-def account_overview(session: Session) -> dict[str, Any]:
-    """Per MT5 account and in total (accounts in the main currency only)."""
+def account_overview(session: Session, account_id: int | None = None) -> dict[str, Any]:
+    """Per MT5 account and in total (accounts in the main currency only).
+
+    With `account_id`, only that account is included, so the total is that account's money.
+    """
+    accounts = _mt5_accounts(session, account_id)
     items = []
-    for a in _mt5_accounts(session):
+    for a in accounts:
         flows = list(session.scalars(select(CashFlow).where(CashFlow.account_id == a.id)))
         deposits = sum(f.amount for f in flows if f.type in DEPOSIT_TYPES and f.amount > 0)
         withdrawals = -sum(f.amount for f in flows if f.type in DEPOSIT_TYPES and f.amount < 0)
@@ -54,6 +61,7 @@ def account_overview(session: Session) -> dict[str, Any]:
                 "name": a.name,
                 "broker": a.broker,
                 "login": a.login,
+                "server": a.server,
                 "currency": a.currency,
                 "trade_mode": a.trade_mode,
                 "balance": round(balance, 2),
@@ -70,7 +78,7 @@ def account_overview(session: Session) -> dict[str, Any]:
             }
         )
 
-    currency = _primary_currency(_mt5_accounts(session))
+    currency = _primary_currency(accounts)
     main = [i for i in items if i["currency"] == currency]
     total = None
     if main:
@@ -84,9 +92,11 @@ def account_overview(session: Session) -> dict[str, Any]:
     return {"accounts": items, "total": total}
 
 
-def balance_curve(session: Session, start: datetime | None, end: datetime | None) -> list[dict[str, Any]]:
+def balance_curve(
+    session: Session, start: datetime | None, end: datetime | None, account_id: int | None = None
+) -> list[dict[str, Any]]:
     """Account balance after each deal in [start, end), starting from the balance at `start`."""
-    accounts = _mt5_accounts(session)
+    accounts = _mt5_accounts(session, account_id)
     currency = _primary_currency(accounts)
     ids = [a.id for a in accounts if a.currency == currency]
     if not ids:
@@ -121,3 +131,58 @@ def balance_curve(session: Session, start: datetime | None, end: datetime | None
             }
         )
     return points
+
+
+def list_accounts(session: Session) -> dict[str, Any]:
+    """Every account the journal can be filtered by, most recently active first, plus the overall total.
+
+    The manual journal is only listed once it holds trades.
+    """
+    overview = account_overview(session)
+    money = {a["id"]: a for a in overview["accounts"]}
+    counts = dict(session.execute(select(Trade.account_id, func.count()).group_by(Trade.account_id)).all())
+    # MT5 accounts before the manual journal; the account the EA reported from last comes first.
+    accounts = sorted(
+        session.scalars(select(Account)),
+        key=lambda a: (a.source != "mt5", -(a.ea_seen_at.timestamp() if a.ea_seen_at else 0), a.id),
+    )
+    items = []
+    for a in accounts:
+        trades = counts.get(a.id, 0)
+        if a.source != "mt5" and not trades:
+            continue
+        m = money.get(a.id)
+        items.append(
+            {
+                "id": a.id,
+                "source": a.source,
+                "name": a.name,
+                "broker": a.broker,
+                "login": a.login,
+                "server": a.server,
+                "currency": a.currency,
+                "trade_mode": a.trade_mode,
+                "trades": trades,
+                "balance": m["balance"] if m else None,
+                "equity": m["equity"] if m else None,
+                "ea_seen_at": a.ea_seen_at.isoformat() if a.ea_seen_at else None,
+            }
+        )
+    return {"accounts": items, "total": overview["total"]}
+
+
+def resolve_account(session: Session, ref: str | int | None) -> Account | None:
+    """An account by its journal id or its MT5 login number; None when `ref` is empty.
+
+    Raises ValueError when nothing matches.
+    """
+    if ref is None or str(ref).strip() == "":
+        return None
+    key = str(ref).strip()
+    account = session.scalar(select(Account).where(Account.login == key))
+    if account is None and key.isdigit():
+        account = session.get(Account, int(key))
+    if account is None:
+        known = ", ".join(f"{a.id} ({a.name})" for a in session.scalars(select(Account).order_by(Account.id)))
+        raise ValueError(f"No account {key!r}. Known accounts (id): {known}")
+    return account

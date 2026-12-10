@@ -6,14 +6,15 @@ import { TagPicker } from '../components/TagPicker'
 import { TradeTable } from '../components/TradeTable'
 import { Button, compactInputCls, Empty, ErrorBox, Field, inputCls, Modal, PageHeader, PeriodPicker, Pnl, Spinner } from '../components/ui'
 import { api } from '../lib/api'
-import { usePeriod } from '../lib/period'
+import { useAccount, useFilters } from '../lib/account'
 
 const PAGE = 50
 
 const FILTERS = ['instrument', 'direction', 'outcome', 'status', 'setup', 'emotion', 'mistake', 'source', 'session', 'q'] as const
 
 export function TradesPage() {
-  const { params: range, label } = usePeriod()
+  const { params: range, label } = useFilters()
+  const { params: account } = useAccount()
   const [params, setParams] = useSearchParams()
   const [logOpen, setLogOpen] = useState(false)
   const sort = params.get('sort') ?? '-time'
@@ -35,7 +36,10 @@ export function TradesPage() {
     placeholderData: keepPreviousData,
   })
   const { data: tags } = useQuery({ queryKey: ['tags'], queryFn: api.tags })
-  const { data: instruments } = useQuery({ queryKey: ['instruments', 'all'], queryFn: () => api.instruments({ period: 'all' }) })
+  const { data: instruments } = useQuery({
+    queryKey: ['instruments', 'all', account],
+    queryFn: () => api.instruments({ period: 'all', ...account }),
+  })
   const pageNet = data?.items.reduce((s, t) => s + (t.status === 'closed' ? t.net_pnl : 0), 0) ?? 0
 
   const select = (k: string, label: string, options: (string | [string, string])[]) => (

@@ -11,6 +11,7 @@ from tj.api.deps import DB
 from tj.config import PROJECT_ROOT, claude_desktop_config_path, discover_mt5_dir, get_settings
 from tj.ingest import watcher
 from tj.models import Account
+from tj.services.accounts import list_accounts
 from tj.services.settings import get_all_settings, update_settings
 
 router = APIRouter(prefix="/api", tags=["system"])
@@ -49,6 +50,12 @@ def status(session: DB) -> dict[str, Any]:
         "last_sync": last.as_dict() if last else None,
         "demo": get_settings().data_dir.name == "demo-data",
     }
+
+
+@router.get("/accounts")
+def accounts(session: DB) -> dict[str, Any]:
+    """Accounts the UI can filter by, with balances, plus the all-accounts total."""
+    return list_accounts(session)
 
 
 @router.post("/sync")

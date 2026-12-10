@@ -75,3 +75,43 @@ async def test_tools_end_to_end(journal):
         assert {"weekly_review", "instrument_review", "log_trades"} <= prompts
         prompt = await c.get_prompt("instrument_review", {"symbol": "XAUUSD"})
         assert "XAUUSD" in prompt.messages[0].content.text
+        weekly = (await c.get_prompt("weekly_review", {"account": "5012345"})).messages[0].content.text
+        assert 'account="5012345"' in weekly and "account_id=" in weekly
+        assert "account" not in (await c.get_prompt("weekly_review", {})).messages[0].content.text.split("\n")[0]
+
+
+async def test_tools_scope_to_one_account(journal):
+    t = server_seconds(2026, 10, 20, 9)
+    write_export(journal, [
+        deal(1, 1, t, "buy", "in", 1, 1.1000, sl=1.0950),
+        deal(2, 1, t + 3600, "sell", "out", 1, 1.1050, profit=500, reason="DEAL_REASON_TP"),
+    ])
+    write_export(journal, [
+        deal(1, 1, t, "sell", "in", 1, 1.1000, sl=1.1050),
+        deal(2, 1, t + 3600, "buy", "out", 1, 1.1050, profit=-500, reason="DEAL_REASON_SL"),
+    ], login=7777)
+    async with Client(mcp) as c:
+        listed = _data(await c.call_tool("list_accounts", {}))
+        assert sorted(a["login"] for a in listed["accounts"]) == ["5012345", "7777"]
+        other = next(a for a in listed["accounts"] if a["login"] == "7777")
+
+        assert _data(await c.call_tool("get_performance", {"period": "all"}))["summary"]["trades"] == 2
+        by_login = _data(await c.call_tool("get_performance", {"period": "all", "account": 7777}))
+        assert by_login["summary"]["trades"] == 1 and by_login["summary"]["net_pnl"] == -500
+        by_id = _data(await c.call_tool("find_trades", {"account": str(other["id"])}))
+        assert by_id["total"] == 1 and by_id["trades"][0]["direction"] == "short"
+
+        ctx = _data(await c.call_tool("get_coaching_context", {"period": "all", "account": "7777"}))
+        assert ctx["account"]["id"] == other["id"] and ctx["summary"]["trades"] == 1
+        cal = _data(await c.call_tool("get_calendar", {"month": "2026-10", "account": "7777"}))
+        assert cal["summary"]["trades"] == 1
+
+        saved = _data(await c.call_tool("save_ai_report", {"report": {
+            "kind": "weekly", "title": "7777 only", "summary": "One loss.", "account_id": other["id"],
+        }}))
+        assert saved["id"]
+        assert "error" in _data(await c.call_tool("save_ai_report", {"report": {
+            "kind": "weekly", "title": "x", "summary": "x", "account_id": 9999,
+        }}))
+        unknown = await c.call_tool("get_performance", {"account": "123"})
+        assert unknown.is_error and "No account" in unknown.content[0].text

@@ -3,8 +3,10 @@ import clsx from 'clsx'
 import { BarChart3, CalendarDays, LayoutDashboard, List, RefreshCw, Settings, Sparkles } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { isRouteErrorResponse, Link, NavLink, Outlet, useRouteError } from 'react-router-dom'
+import { useAccount } from '../lib/account'
 import { api } from '../lib/api'
 import { ago, currency } from '../lib/format'
+import { AccountPicker } from './AccountPicker'
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -34,18 +36,39 @@ function Brand() {
 function AccountStatus() {
   const qc = useQueryClient()
   const { data } = useQuery({ queryKey: ['status'], queryFn: api.status, refetchInterval: 15_000 })
+  const { selected, total, accounts } = useAccount()
   const sync = useMutation({ mutationFn: () => api.sync(), onSuccess: () => qc.invalidateQueries() })
-  const mt5 = data?.accounts.filter((a) => a.source === 'mt5') ?? []
-  const seen = mt5.map((a) => a.ea_seen_at).filter(Boolean).sort().at(-1) ?? null
+  const mt5 = accounts.filter((a) => a.source === 'mt5')
+  // The selected account's own EA heartbeat; overall, the most recent one.
+  const seen = (selected ? [selected.ea_seen_at] : mt5.map((a) => a.ea_seen_at)).filter(Boolean).sort().at(-1) ?? null
   const live = seen !== null && Date.now() - new Date(seen).getTime() < 3 * 60_000
-  const main = mt5[0]
-  const label = !data ? 'Checking…' : !data.mt5_folder_exists ? 'MT5 not connected' : live ? 'MT5 live' : mt5.length ? 'EA idle' : 'Waiting for EA'
+  // Balance of the selected account, or of all accounts together (in the main currency).
+  const shown = selected
+    ? selected.balance !== null
+      ? { value: selected.balance, ccy: selected.currency, sub: null }
+      : null
+    : total
+      ? { value: total.balance, ccy: total.currency, sub: total.accounts > 1 ? `${total.accounts} accounts` : null }
+      : null
+  const label = !data
+    ? 'Checking…'
+    : selected?.source === 'manual'
+      ? 'Manual journal'
+      : !data.mt5_folder_exists
+        ? 'MT5 not connected'
+        : live
+          ? 'MT5 live'
+          : mt5.length
+            ? 'EA idle'
+            : 'Waiting for EA'
   return (
     <div className="rounded-2xl border border-border bg-gradient-to-b from-surface-2/80 to-surface p-3.5 text-xs shadow-[inset_0_1px_0_0_rgb(255_255_255/0.04)]">
-      {main && main.balance !== null && (
+      {shown && (
         <div className="mb-3">
-          <div className="text-[11px] text-muted">Balance</div>
-          <div className="num text-lg font-semibold tracking-tight">{currency(main.balance, main.currency)}</div>
+          <div className="text-[11px] text-muted">
+            Balance{shown.sub && <span> · {shown.sub}</span>}
+          </div>
+          <div className="num text-lg font-semibold tracking-tight">{currency(shown.value, shown.ccy)}</div>
         </div>
       )}
       <div className="flex items-center gap-2">
@@ -85,8 +108,9 @@ export function RouteError() {
 export function Layout({ children }: { children?: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      <aside className="border-b border-border bg-page/60 backdrop-blur-xl md:sticky md:top-0 md:flex md:h-screen md:w-60 md:shrink-0 md:flex-col md:border-r md:border-b-0">
+      <aside className="relative z-30 border-b border-border bg-page/60 backdrop-blur-xl md:sticky md:top-0 md:flex md:h-screen md:w-60 md:shrink-0 md:flex-col md:border-r md:border-b-0">
         <Brand />
+        <AccountPicker />
         <nav className="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-col md:pb-0">
           <div className="hidden px-3 pb-1.5 text-[11px] font-semibold tracking-wider text-muted/80 uppercase md:block">Menu</div>
           {NAV.map(({ to, label, icon: Icon, end }) => (

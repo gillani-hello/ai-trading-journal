@@ -3,23 +3,34 @@ import clsx from 'clsx'
 import { CheckCircle2, Trash2 } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Badge, Button, Card, CopyBlock, ErrorBox, InsightRow, PageHeader, Spinner, VerdictBadge } from '../components/ui'
+import { accountLabel, brokerName, useAccount, useFilters } from '../lib/account'
 import { api } from '../lib/api'
 import { dt, titleCase } from '../lib/format'
-import { usePeriod } from '../lib/period'
 import type { Report } from '../lib/types'
 
 function HowTo() {
+  const { selected } = useAccount()
+  // Reviews of one account take its MT5 login (or journal id) and are saved to that account.
+  const ref = selected ? (selected.login ?? String(selected.id)) : null
   return (
-    <Card title="Get a review from Claude">
+    <Card title={selected ? `Get a review of ${accountLabel(selected)}` : 'Get a review from Claude'}>
       <div className="space-y-3 text-sm text-ink-2">
         <p>The coach runs in Claude (your subscription, no API key). Claude reads your journal through the trading-journal MCP server, analyses it, and saves the report here.</p>
         <div>
           <div className="mb-1 text-xs text-muted">Claude Code — type the prompt as a slash command:</div>
-          <CopyBlock text="/mcp__trading-journal__weekly_review" />
+          <CopyBlock text={`/mcp__trading-journal__weekly_review${ref ? ` ${ref}` : ''}`} />
         </div>
         <div>
-          <div className="mb-1 text-xs text-muted">Claude Desktop — use + › trading-journal › weekly_review, or simply ask:</div>
-          <CopyBlock text="Do my weekly trading review and save it to my journal." />
+          <div className="mb-1 text-xs text-muted">
+            Claude Desktop — use + › trading-journal › weekly_review{ref && ' (enter the account)'}, or simply ask:
+          </div>
+          <CopyBlock
+            text={
+              selected
+                ? `Do my weekly trading review for ${selected.source === 'mt5' ? `my ${brokerName(selected)} account ${ref}` : `my manual journal (account ${ref})`} only, and save it to my journal for that account.`
+                : 'Do my weekly trading review and save it to my journal.'
+            }
+          />
         </div>
         <p className="text-xs text-muted">
           Also available: <code>monthly_review</code>, <code>instrument_review</code> (pick a symbol), <code>trade_review</code> and <code>log_trades</code>. Set it up under{' '}
@@ -46,6 +57,12 @@ function Section({ title, items, tone }: { title: string; items: string[]; tone:
   )
 }
 
+function AccountBadge({ id }: { id: number | null }) {
+  const { accounts } = useAccount()
+  const a = id === null ? null : accounts.find((x) => x.id === id)
+  return a ? <Badge>{accountLabel(a)}</Badge> : null
+}
+
 function ReportView({ report }: { report: Report }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
@@ -65,6 +82,7 @@ function ReportView({ report }: { report: Report }) {
             <div className="flex items-center gap-2">
               <Badge tone="accent">{titleCase(report.kind)}</Badge>
               {report.symbol && <Badge>{report.symbol}</Badge>}
+              <AccountBadge id={report.account_id} />
             </div>
             <h2 className="mt-2 text-lg font-semibold">{report.title}</h2>
             <div className="text-xs text-muted">
@@ -156,8 +174,10 @@ function ReportView({ report }: { report: Report }) {
 
 export function CoachPage() {
   const params = useParams()
-  const { params: range } = usePeriod()
-  const { data: list, isLoading, error } = useQuery({ queryKey: ['reports'], queryFn: () => api.reports() })
+  const { params: range } = useFilters()
+  const { params: account, label: accountName, accounts } = useAccount()
+  const { data: list, isLoading, error } = useQuery({ queryKey: ['reports', account], queryFn: () => api.reports(account) })
+  const names = new Map(accounts.map((a) => [a.id, accountLabel(a)]))
   const selectedId = params.id ? Number(params.id) : list?.[0]?.id
   const { data: report, isLoading: loadingReport } = useQuery({
     queryKey: ['report', selectedId],
@@ -168,13 +188,13 @@ export function CoachPage() {
 
   return (
     <>
-      <PageHeader title="AI Coach" sub="Reviews written by Claude from your journal" />
+      <PageHeader title="AI Coach" sub={`Reviews written by Claude from your journal${accountName ? ` · ${accountName}` : ''}`} />
       {isLoading && <Spinner />}
       {error && <ErrorBox error={error} />}
       <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
         <div className="space-y-4">
           <Card title="Reviews">
-            {list && list.length === 0 && <p className="text-sm text-muted">None yet.</p>}
+            {list && list.length === 0 && <p className="text-sm text-muted">{accountName ? 'No reviews of this account yet.' : 'None yet.'}</p>}
             <ul className="-mx-2 space-y-0.5">
               {list?.map((r) => (
                 <li key={r.id}>
@@ -185,7 +205,8 @@ export function CoachPage() {
                     <div className="truncate text-sm font-medium">{r.title}</div>
                     <div className="text-xs text-muted">
                       {titleCase(r.kind)}
-                      {r.symbol && ` · ${r.symbol}`} · {dt(r.created_at, 'd MMM yyyy')}
+                      {r.symbol && ` · ${r.symbol}`}
+                      {!accountName && r.account_id !== null && names.has(r.account_id) && ` · ${names.get(r.account_id)}`} · {dt(r.created_at, 'd MMM yyyy')}
                     </div>
                   </Link>
                 </li>

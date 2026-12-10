@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, RouterProvider } from 'react-router-dom'
 import { Layout, RouteError } from './components/Layout'
 import './index.css'
+import { AccountProvider } from './lib/account'
 import { PeriodProvider } from './lib/period'
 import { CalendarPage } from './pages/Calendar'
 import { CoachPage } from './pages/Coach'
@@ -44,7 +45,9 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <PeriodProvider>
-        <RouterProvider router={router} />
+        <AccountProvider>
+          <RouterProvider router={router} />
+        </AccountProvider>
       </PeriodProvider>
     </QueryClientProvider>
   </StrictMode>,

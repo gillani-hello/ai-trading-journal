@@ -8,7 +8,7 @@ import { TradeTable } from '../components/TradeTable'
 import { Card, Empty, ErrorBox, InsightRow, PageHeader, PeriodPicker, Pnl, SeverityBadge, Spinner, Stat, VerdictBadge } from '../components/ui'
 import { api } from '../lib/api'
 import { dt, minutes, money, pct, pnlClass, ratio, rMult } from '../lib/format'
-import { usePeriod } from '../lib/period'
+import { useFilters } from '../lib/account'
 
 const TABS = [
   ['session', 'Session'],
@@ -37,7 +37,7 @@ function AiList({ title, items, tone }: { title: string; items: string[]; tone: 
 
 export function InstrumentDetailPage() {
   const symbol = useParams().symbol!
-  const { params, label } = usePeriod()
+  const { params, label } = useFilters()
   const [tab, setTab] = useState<(typeof TABS)[number][0]>('session')
   const { data, isLoading, error } = useQuery({ queryKey: ['instrument', symbol, params], queryFn: () => api.instrument(symbol, params) })
   const { data: trades } = useQuery({
